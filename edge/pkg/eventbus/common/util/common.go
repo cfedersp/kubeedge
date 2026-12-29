@@ -48,7 +48,7 @@ func PathExist(path string) bool {
 
 // HubClientInit create mqtt client config
 func HubClientInit(server, clientID, username, password string) *MQTT.ClientOptions {
-	opts := MQTT.NewClientOptions().AddBroker(server).SetClientID(clientID).SetCleanSession(true)
+	opts := MQTT.NewClientOptions().AddBroker(server).SetClientID(clientID).SetCleanSession(true).SetProtocolVersion(4)
 	if username != "" {
 		opts.SetUsername(username)
 		if password != "" {
