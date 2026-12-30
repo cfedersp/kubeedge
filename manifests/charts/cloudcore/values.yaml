@@ -199,3 +199,59 @@ mosquitto:
     requests:
       cpu: 100m
       memory: 50Mi
+
+# natsLeaf runs a NATS leaf node on each edge node as the MQTT broker, and copies device messages to
+# a NATS cluster in the cloud. Before enabling it, follow build/nats/README.md.
+# It uses the same port as mosquitto. Set mosquitto.enable=false, or give the two different affinities.
+natsLeaf:
+  enable: false
+  # address of the leaf port on the cloud NATS cluster, such as tls://nats.example.com:7422
+  cloudURL: ""
+  # public ID of the tenant's NATS account
+  account: ""
+  # output of "nsc generate config --mem-resolver"; holds no private keys. Use --set-file.
+  authConfig: ""
+  # CA certificate that signed the cloud leaf port's certificate. Use --set-file.
+  caCert: ""
+  # directory on each edge node with its JWT files, written by build/nats/place-node-files.sh
+  credentialsPath: /etc/kubeedge/pki/nats
+  dataPath: /var/lib/nats-leaf
+  # size limit of each of the two local streams, in bytes
+  streamMaxBytes: 67108864
+  # how often to check that the local streams still exist
+  streamCheckSeconds: 300
+  mqttPort: 1883
+  clientPort: 4223
+  # soft memory limit of the NATS server; keep it below resources.limits.memory
+  goMemLimit: 64MiB
+  image:
+    repository: nats
+    tag: "2.15.4-alpine"
+    pullPolicy: "IfNotPresent"
+  reloaderImage:
+    repository: natsio/nats-server-config-reloader
+    tag: "0.18.2"
+    pullPolicy: "IfNotPresent"
+  streamsImage:
+    repository: natsio/nats-box
+    tag: "0.20.2"
+    pullPolicy: "IfNotPresent"
+  labels:
+    k8s-app: nats-leaf
+    kubeedge: nats-leaf
+  annotations: {}
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: node-role.kubernetes.io/edge
+                operator: Exists
+  tolerations: []
+  resources:
+    limits:
+      cpu: 500m
+      memory: 100Mi
+    requests:
+      cpu: 100m
+      memory: 50Mi

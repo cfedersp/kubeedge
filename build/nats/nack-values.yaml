@@ -1,0 +1,17 @@
+# Values for the NACK Helm chart. setup-tenant.sh installs one per tenant, in its own namespace.
+jetstream:
+  controlLoop: true
+  nats:
+    credentials:
+      secret:
+        name: nack-creds
+        key: nack.creds
+namespaced: true
+# keep NACK off edge nodes
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: node-role.kubernetes.io/edge
+          operator: DoesNotExist

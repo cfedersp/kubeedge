@@ -1,0 +1,54 @@
+# Values for the NATS Helm chart: three cloud brokers that accept leaf connections over TLS.
+# setup-cluster.sh adds the operator and system account.
+config:
+  cluster:
+    enabled: true
+    replicas: 3
+  jetstream:
+    enabled: true
+    fileStore:
+      pvc:
+        size: 10Gi
+    merge:
+      domain: hub
+  leafnodes:
+    enabled: true
+    tls:
+      enabled: true
+      secretName: nats-leaf-tls
+  # accounts are loaded with "nsc push"
+  resolver:
+    enabled: true
+    merge:
+      type: full
+      interval: 2m
+      timeout: 1.9s
+service:
+  merge:
+    spec:
+      type: NodePort
+  ports:
+    leafnodes:
+      nodePort: 30742
+# keep the brokers off edge nodes
+podTemplate:
+  merge:
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-role.kubernetes.io/edge
+                operator: DoesNotExist
+natsBox:
+  podTemplate:
+    merge:
+      spec:
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+              - matchExpressions:
+                - key: node-role.kubernetes.io/edge
+                  operator: DoesNotExist

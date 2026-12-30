@@ -1,0 +1,56 @@
+{{- if .Values.natsLeaf.enable }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-nats-leaf
+  {{- with .Values.natsLeaf.labels }}
+  labels: {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  leaf.conf: |
+    include auth.conf
+    server_name: $NODE_NAME
+    pid_file: /var/run/nats/nats.pid
+    # local NATS port, used by the container that creates the streams
+    listen: "127.0.0.1:{{ .Values.natsLeaf.clientPort }}"
+    # EdgeCore, mappers and devices connect here with MQTT 3.1.1
+    mqtt { listen: "127.0.0.1:{{ .Values.natsLeaf.mqttPort }}", js_domain: $LEAF_DOMAIN }
+    jetstream { store_dir: /data, domain: $LEAF_DOMAIN }
+    leafnodes {
+      reconnect: "1s"
+      remotes: [ {
+        url: {{ required "natsLeaf.cloudURL is required" .Values.natsLeaf.cloudURL | quote }}
+        account: {{ required "natsLeaf.account is required" .Values.natsLeaf.account }}
+        credentials: "/creds/leaf.creds"
+        tls { ca_file: "/etc/nats/ca.crt" }
+      } ]
+    }
+  auth.conf: |
+    {{- required "natsLeaf.authConfig is required, use --set-file" .Values.natsLeaf.authConfig | nindent 4 }}
+  ca.crt: |
+    {{- required "natsLeaf.caCert is required, use --set-file" .Values.natsLeaf.caCert | nindent 4 }}
+  streams.sh: |
+    # Creates this node's two local streams when they are missing. Works without the cloud.
+    #   KE_UP   keeps messages from the node until the cloud has copied them
+    #   KE_DOWN fetches messages for this node and republishes them under their local names
+    NATS="nats -s nats://127.0.0.1:{{ .Values.natsLeaf.clientPort }} --creds /creds/leafstreams.creds --timeout 5s"
+    PREFIX="\$hw.$(cat /creds/site).$(echo "$NODE_NAME" | tr . -)"
+    COMMON='"storage":"file","retention":"limits","discard":"old","num_replicas":1,"max_bytes":{{ int64 .Values.natsLeaf.streamMaxBytes }},"max_msgs":-1,"max_age":0,"max_consumers":-1'
+    add() { $NATS stream add "$1" --config "/tmp/$1.json" >/tmp/out 2>&1 && echo "created $1" || cat /tmp/out; }
+    while :; do
+      if have=$($NATS stream ls --names 2>/dev/null); then
+        wait={{ .Values.natsLeaf.streamCheckSeconds }}
+        echo "$have" | grep -qx KE_UP || {
+          # number from the current time, so a replaced disk never reuses old numbers
+          echo "{\"name\":\"KE_UP\",\"subjects\":[\"\$hw.events.>\",\"*.user.>\",\"SYS.dis.upload_records\"],\"no_ack\":true,$COMMON,\"first_seq\":$(date +%s)000000}" >/tmp/KE_UP.json
+          add KE_UP; wait=2; }
+        echo "$have" | grep -qx KE_DOWN || {
+          # start from now, so a replaced disk does not replay old commands
+          echo "{\"name\":\"KE_DOWN\",$COMMON,\"sources\":[{\"name\":\"CMD\",\"filter_subject\":\"$PREFIX.events.>\",\"opt_start_time\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"external\":{\"api\":\"\$JS.hub.API\",\"deliver\":\"\"}}],\"republish\":{\"src\":\"$PREFIX.events.>\",\"dest\":\"\$hw.events.>\"}}" >/tmp/KE_DOWN.json
+          add KE_DOWN; wait=2; }
+      else
+        wait=2
+      fi
+      sleep "$wait"
+    done
+{{- end }}
