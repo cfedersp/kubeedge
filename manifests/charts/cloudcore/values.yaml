@@ -205,14 +205,31 @@ mosquitto:
 # It uses the same port as mosquitto. Set mosquitto.enable=false, or give the two different affinities.
 natsLeaf:
   enable: false
+  # how the leaf logs in to the cloud brokers:
+  #   jwt     with the long-lived JWT file leaf.creds
+  #   spiffe  with a short-lived certificate from the node's SPIRE agent
+  auth: "jwt"
   # address of the leaf port on the cloud NATS cluster, such as tls://nats.example.com:7422
   cloudURL: ""
   # public ID of the tenant's NATS account
   account: ""
   # output of "nsc generate config --mem-resolver"; holds no private keys. Use --set-file.
   authConfig: ""
-  # CA certificate that signed the cloud leaf port's certificate. Use --set-file.
+  # jwt only: CA certificate that signed the cloud leaf port's certificate. Use --set-file.
   caCert: ""
+  # spiffe only
+  spiffe:
+    # exact SPIFFE ID of the cloud brokers, such as spiffe://example.org/nats-broker
+    brokerID: ""
+    # selects the brokers' SPIFFE certificate; the same name is in their SPIRE entry
+    brokerServerName: nats-leaf.spiffe.internal
+    # the SPIRE agent's Workload API socket on each edge node
+    agentSocket: /run/spire/agent.sock
+    # used in place of natsLeaf.image; built from build/nats/leaf
+    image:
+      repository: kubeedge/nats-leaf
+      tag: "v1.23.0"
+      pullPolicy: "IfNotPresent"
   # directory on each edge node with its JWT files, written by build/nats/place-node-files.sh
   credentialsPath: /etc/kubeedge/pki/nats
   dataPath: /var/lib/nats-leaf

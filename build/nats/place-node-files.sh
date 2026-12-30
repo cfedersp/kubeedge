@@ -10,7 +10,10 @@ DST=${NATS_CREDENTIALS_PATH:-/etc/kubeedge/pki/nats}
 
 umask 077
 install -d -m 0700 "$DST"
-for f in leaf.creds leafstreams.creds edgecore.jwt mapper.jwt site; do
+files="leafstreams.creds edgecore.jwt mapper.jwt site"
+# with SPIFFE login the leaf has no credentials file for the cloud
+[ -e "$SRC/spiffe-id" ] || files="leaf.creds $files"
+for f in $files; do
     install -m 0600 "$SRC/$f" "$DST/$f"
 done
 echo "NATS files are in $DST. You can delete $SRC."

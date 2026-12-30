@@ -50,7 +50,22 @@ if [ ! -d "$DIR" ]; then
     : > "$DIR/nodes"
 fi
 
-push_account "$TENANT"
+account=$(nsc_ describe account "$TENANT" --field sub | tr -d '"')
+
+# let the callout place leaves in this account, and give it the "leaf" role's key and no other
+accounts=("$TENANT")
+if [ -f "$SPIFFE_ENV" ]; then
+    need jq
+    load_spiffe
+    nsc_ edit authcallout -a AUTH --allowed-account "$account"
+    mkdir -p "$CALLOUT_DIR/tenants/$TENANT"
+    echo "$account" > "$CALLOUT_DIR/tenants/$TENANT/account"
+    leaf_key=$(nsc_ describe account "$TENANT" --json | jq -r '.nats.signing_keys[] | objects | select(.role == "leaf") | .key')
+    export_key "$leaf_key" "$CALLOUT_DIR/tenants/$TENANT/leaf.nk"
+    accounts+=(AUTH)
+fi
+
+push_account "${accounts[@]}"
 write_auth_config
 
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
@@ -60,7 +75,6 @@ helm upgrade --install "nack-$TENANT" "${NACK_CHART:-nack}" ${NATS_CHART_REPO---
     -n "$NS" -f "$HERE/nack-values.yaml" --set "jetstream.nats.url=nats://nats.$NATS_NAMESPACE:4222" --wait --timeout 5m
 "$HERE/cloud-streams.sh" "$TENANT" | kubectl apply -f -
 
-account=$(nsc_ describe account "$TENANT" --field sub | tr -d '"')
 cat <<TEXT
 
 Tenant $TENANT is ready. Enable the leaf in the CloudCore chart with:
@@ -72,3 +86,17 @@ Tenant $TENANT is ready. Enable the leaf in the CloudCore chart with:
   --set-file natsLeaf.authConfig=$NATS_HOME/auth.conf \\
   --set-file natsLeaf.caCert=$NATS_HOME/tls/ca.crt
 TEXT
+if [ -f "$SPIFFE_ENV" ]; then
+    cat <<TEXT
+
+For SPIFFE login, replace the last line with:
+
+  --set natsLeaf.auth=spiffe \\
+  --set natsLeaf.spiffe.brokerID=$BROKER_SPIFFE_ID
+
+Give the callout service these two files:
+
+  $CALLOUT_DIR/tenants/$TENANT/account
+  $CALLOUT_DIR/tenants/$TENANT/leaf.nk   (private key)
+TEXT
+fi

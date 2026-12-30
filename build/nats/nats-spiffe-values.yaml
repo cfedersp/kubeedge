@@ -1,0 +1,72 @@
+# Extra values for the NATS Helm chart when leaves log in with SPIFFE. setup-cluster.sh fills in the
+# parts between @ signs.
+#
+# The leaf port has two certificates. A leaf in spiffe mode asks for the server name
+# nats-leaf.spiffe.internal and gets the SPIRE certificate. Every other leaf gets the first one.
+config:
+  merge:
+    # a leaf that sends no JWT gets this one, which hands the login to the auth callout
+    default_sentinel: "@SENTINEL@"
+  leafnodes:
+    tls:
+      merge:
+        certs:
+        - {cert_file: /etc/nats-certs/leafnodes/tls.crt, key_file: /etc/nats-certs/leafnodes/tls.key}
+        - {cert_file: /etc/nats-spiffe/tls.crt, key_file: /etc/nats-spiffe/tls.key}
+        # SPIRE's CA. "optional" checks a certificate when there is one, so leaves with a JWT can use the
+        # same port. The callout refuses a login that has neither.
+        ca_file: /etc/nats-spiffe/ca.crt
+        verify: @VERIFY@
+      patch:
+      - {op: remove, path: /cert_file}
+      - {op: remove, path: /key_file}
+container:
+  patch:
+  - {op: add, path: /volumeMounts/-, value: {name: spiffe-certs, mountPath: /etc/nats-spiffe}}
+podTemplate:
+  patch:
+  # in memory, so the private key is never on a disk
+  - {op: add, path: /spec/volumes/-, value: {name: spiffe-certs, emptyDir: {medium: Memory}}}
+  - {op: add, path: /spec/volumes/-, value: {name: spiffe-helper, configMap: {name: nats-spiffe-helper}}}
+  - {op: add, path: /spec/volumes/-, value: {name: spire-agent, hostPath: {path: "@SOCKET_DIR@", type: DirectoryOrCreate}}}
+  # the brokers cannot start without the first certificate
+  - op: add
+    path: /spec/initContainers
+    value:
+    - &helper
+      name: spiffe-first
+      image: ghcr.io/spiffe/spiffe-helper:0.12.4
+      args: ["-config", "/etc/spiffe-helper/first.conf"]
+      volumeMounts:
+      - {name: spiffe-certs, mountPath: /etc/nats-spiffe}
+      - {name: spiffe-helper, mountPath: /etc/spiffe-helper}
+      - {name: spire-agent, mountPath: /run/spire-agent, readOnly: true}
+      - {name: pid, mountPath: /var/run/nats}
+  # writes each new certificate and CA, then tells the broker to reload. Connections stay open.
+  - op: add
+    path: /spec/containers/-
+    value:
+      <<: *helper
+      name: spiffe-helper
+      args: ["-config", "/etc/spiffe-helper/helper.conf"]
+extraResources:
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: nats-spiffe-helper
+  data:
+    first.conf: |
+      daemon_mode = false
+      agent_address = "/run/spire-agent/@SOCKET@"
+      cert_dir = "/etc/nats-spiffe"
+      svid_file_name = "tls.crt"
+      svid_key_file_name = "tls.key"
+      svid_bundle_file_name = "ca.crt"
+    helper.conf: |
+      agent_address = "/run/spire-agent/@SOCKET@"
+      cert_dir = "/etc/nats-spiffe"
+      svid_file_name = "tls.crt"
+      svid_key_file_name = "tls.key"
+      svid_bundle_file_name = "ca.crt"
+      pid_file_name = "/var/run/nats/nats.pid"
+      renew_signal = "SIGHUP"

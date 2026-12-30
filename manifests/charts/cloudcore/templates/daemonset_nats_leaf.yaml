@@ -40,12 +40,26 @@ spec:
             type: DirectoryOrCreate
         - name: pid
           emptyDir: {}
+        {{- if eq .Values.natsLeaf.auth "spiffe" }}
+        # the directory, not the socket, so the leaf starts before the SPIRE agent and survives its restarts
+        - name: spire-agent
+          hostPath:
+            path: {{ dir .Values.natsLeaf.spiffe.agentSocket }}
+            type: DirectoryOrCreate
+        {{- end }}
       containers:
       - name: nats
+        {{- if eq .Values.natsLeaf.auth "spiffe" }}
+        image: {{ .Values.natsLeaf.spiffe.image.repository }}:{{ .Values.natsLeaf.spiffe.image.tag }}
+        imagePullPolicy: {{ .Values.natsLeaf.spiffe.image.pullPolicy }}
+        # a JetStream domain cannot contain dots
+        command: ["/bin/sh", "-c", "export LEAF_DOMAIN=$(echo $NODE_NAME | tr . -); exec nats-leaf -c /etc/nats/leaf.conf"]
+        {{- else }}
         image: {{ .Values.natsLeaf.image.repository }}:{{ .Values.natsLeaf.image.tag }}
         imagePullPolicy: {{ .Values.natsLeaf.image.pullPolicy }}
         # a JetStream domain cannot contain dots
         command: ["/bin/sh", "-c", "export LEAF_DOMAIN=$(echo $NODE_NAME | tr . -); exec nats-server -c /etc/nats/leaf.conf"]
+        {{- end }}
         env:
           - name: NODE_NAME
             valueFrom:
@@ -53,6 +67,14 @@ spec:
                 fieldPath: spec.nodeName
           - name: GOMEMLIMIT
             value: {{ .Values.natsLeaf.goMemLimit | quote }}
+          {{- if eq .Values.natsLeaf.auth "spiffe" }}
+          - name: SPIFFE_ENDPOINT_SOCKET
+            value: unix:///run/spire-agent/{{ base .Values.natsLeaf.spiffe.agentSocket }}
+          - name: BROKER_SPIFFE_ID
+            value: {{ required "natsLeaf.spiffe.brokerID is required" .Values.natsLeaf.spiffe.brokerID | quote }}
+          - name: BROKER_SERVER_NAME
+            value: {{ .Values.natsLeaf.spiffe.brokerServerName | quote }}
+          {{- end }}
         {{- with .Values.natsLeaf.resources }}
         resources: {{ toYaml . | nindent 10 }}
         {{- end }}
@@ -66,6 +88,11 @@ spec:
             mountPath: /data
           - name: pid
             mountPath: /var/run/nats
+          {{- if eq .Values.natsLeaf.auth "spiffe" }}
+          - name: spire-agent
+            mountPath: /run/spire-agent
+            readOnly: true
+          {{- end }}
       # applies a changed auth.conf, such as a revoked login, without a restart
       - name: reloader
         image: {{ .Values.natsLeaf.reloaderImage.repository }}:{{ .Values.natsLeaf.reloaderImage.tag }}

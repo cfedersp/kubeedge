@@ -30,17 +30,52 @@ valid_name() {
     [[ "$2" =~ ^[a-z0-9-]+$ ]] || { echo "$1 may contain only lowercase letters, digits and -" >&2; exit 1; }
 }
 
-# Load a tenant's account on the cloud brokers.
+# Load accounts on the cloud brokers.
 push_account() {
-    local port=${NATS_LOCAL_PORT:-14222} pid ok=1
+    local port=${NATS_LOCAL_PORT:-14222} pid ok=0 account
     kubectl -n "$NATS_NAMESPACE" port-forward svc/nats "$port:4222" >/dev/null &
     pid=$!
-    for _ in $(seq 20); do
-        sleep 1
-        if nsc_ push -a "$1" -u "nats://127.0.0.1:$port"; then ok=0; break; fi
+    for account in "$@"; do
+        ok=1
+        for _ in $(seq 20); do
+            sleep 1
+            if nsc_ push -a "$account" -u "nats://127.0.0.1:$port"; then ok=0; break; fi
+        done
+        [ "$ok" = 0 ] || break
     done
     kill "$pid" 2>/dev/null || true
     return $ok
+}
+
+# Settings of SPIFFE login, saved by setup-cluster.sh: SPIFFE_TRUST_DOMAIN and BROKER_SPIFFE_ID.
+SPIFFE_ENV="$NATS_HOME/spiffe.env"
+# What the callout service needs. Its files are the only keys that it gets.
+CALLOUT_DIR="$NATS_HOME/callout"
+
+# Load the saved settings, or fail when setup-cluster.sh ran without SPIFFE_TRUST_DOMAIN.
+load_spiffe() {
+    [ -f "$SPIFFE_ENV" ] || { echo "run setup-cluster.sh with SPIFFE_TRUST_DOMAIN first" >&2; exit 1; }
+    source "$SPIFFE_ENV"
+}
+
+# Run a spire-server command through $SPIRE_SERVER, such as
+#   SPIRE_SERVER="kubectl -n spire exec spire-server-0 -- spire-server"
+# Without it, print the command for someone who can.
+spire() {
+    if [ -n "${SPIRE_SERVER:-}" ]; then
+        $SPIRE_SERVER "$@"
+    else
+        echo "Run this on the SPIRE server:"
+        printf '  spire-server'; printf ' %q' "$@"; echo
+    fi
+}
+
+# Copy the private key of public key $1 from the nsc key store to file $2.
+export_key() {
+    local file
+    file=$(find "$NATS_HOME/nsc/keys" -name "$1.nk" | head -n 1)
+    [ -n "$file" ] || { echo "no private key for $1 in $NATS_HOME/nsc/keys" >&2; exit 1; }
+    install -m 0600 "$file" "$2"
 }
 
 # Write the file that the leaves use to check logins. It holds no private keys.

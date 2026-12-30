@@ -1,4 +1,7 @@
 {{- if .Values.natsLeaf.enable }}
+{{- if not (has .Values.natsLeaf.auth (list "jwt" "spiffe")) }}
+{{- fail "natsLeaf.auth must be \"jwt\" or \"spiffe\"" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -21,14 +24,20 @@ data:
       remotes: [ {
         url: {{ required "natsLeaf.cloudURL is required" .Values.natsLeaf.cloudURL | quote }}
         account: {{ required "natsLeaf.account is required" .Values.natsLeaf.account }}
+        {{- if eq .Values.natsLeaf.auth "jwt" }}
         credentials: "/creds/leaf.creds"
         tls { ca_file: "/etc/nats/ca.crt" }
+        {{- else }}
+        # the leaf program adds the SPIFFE certificate here
+        {{- end }}
       } ]
     }
   auth.conf: |
     {{- required "natsLeaf.authConfig is required, use --set-file" .Values.natsLeaf.authConfig | nindent 4 }}
+  {{- if eq .Values.natsLeaf.auth "jwt" }}
   ca.crt: |
     {{- required "natsLeaf.caCert is required, use --set-file" .Values.natsLeaf.caCert | nindent 4 }}
+  {{- end }}
   streams.sh: |
     # Creates this node's two local streams when they are missing. Works without the cloud.
     #   KE_UP   keeps messages from the node until the cloud has copied them
